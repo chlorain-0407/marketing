@@ -5,40 +5,12 @@ import {
   MarketingStrategy,
   PropertyData,
 } from '../types';
+import { requestJson } from './apiRequest';
 
 /**
  * 後端 MongoDB 資料存取 API 前端封裝層。
  * 前端一律僅透過 /api/* 與 Node.js 後端溝通，絕不直接連線資料庫。
  */
-
-interface ErrorResponse {
-  error?: string;
-}
-
-async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, {
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(init?.headers || {}),
-    },
-  });
-
-  const rawText = await response.text();
-  let data: unknown = null;
-  try {
-    data = rawText ? JSON.parse(rawText) : null;
-  } catch {
-    // Non-JSON response body
-  }
-
-  if (!response.ok) {
-    const errObj = data as ErrorResponse | null;
-    throw new Error(errObj?.error || `資料庫服務暫時無法使用（HTTP ${response.status}），請稍後重試。`);
-  }
-
-  return data as T;
-}
 
 /** 取得歷史行銷企劃列表（支援關鍵字篩選） */
 export async function fetchPlansFromDb(query = ''): Promise<HistoryRecord[]> {

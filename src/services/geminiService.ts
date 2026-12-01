@@ -6,6 +6,7 @@ import {
   RewriteStyle,
   UrlParseResult,
 } from '../types';
+import { requestJson } from './apiRequest';
 
 /**
  * Gemini AI 前端服務封裝層。
@@ -13,37 +14,11 @@ import {
  * 確保 GEMINI_API_KEY 嚴格保留於伺服器環境變數，同時提供前端強型別呼叫介面。
  */
 
-interface ApiErrorPayload {
-  error?: string;
-  details?: string;
-}
-
 async function postJson<TResponse>(endpoint: string, body: unknown): Promise<TResponse> {
-  const response = await fetch(endpoint, {
+  return requestJson<TResponse>(endpoint, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
     body: JSON.stringify(body),
   });
-
-  const text = await response.text();
-  let parsed: unknown = null;
-  try {
-    parsed = text ? JSON.parse(text) : null;
-  } catch {
-    // Non-JSON error body
-  }
-
-  if (!response.ok) {
-    const errPayload = parsed as ApiErrorPayload | null;
-    const message =
-      errPayload?.error ||
-      `AI 服務暫時無法處理請求（HTTP ${response.status}），請稍後再試。`;
-    throw new Error(message);
-  }
-
-  return parsed as TResponse;
 }
 
 /**

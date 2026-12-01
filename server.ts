@@ -5,6 +5,8 @@ import { fileURLToPath } from 'url';
 import crypto from 'crypto';
 import { ObjectId } from 'mongodb';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { academy, requireMember } from './auth/academy.ts';
+import { importBrandProperty } from './brand/liveProperty.ts';
 import { DatabaseConfigError, getDb, initDatabaseOnStartup } from './db/mongo.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -76,7 +78,7 @@ function extractJsonObject(text: string): Record<string, unknown> {
 function formatGeminiError(err: unknown): { status: number; message: string } {
   const rawMessage = err instanceof Error ? err.message : String(err);
   if (rawMessage.includes('GEMINI_API_KEY')) {
-    return { status: 500, message: rawMessage };
+    return { status: 500, message: '伺服器尚未設定 Gemini API 金鑰。' };
   }
   if (rawMessage.includes('API_KEY_INVALID') || rawMessage.includes('PERMISSION_DENIED')) {
     return {
@@ -92,7 +94,7 @@ function formatGeminiError(err: unknown): { status: number; message: string } {
   }
   return {
     status: 500,
-    message: `AI 服務處理失敗：${rawMessage.slice(0, 220)}`,
+    message: 'AI 服務處理失敗，請稍後再試。',
   };
 }
 
@@ -322,7 +324,10 @@ const MARKETING_PLAN_SCHEMA = {
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '12mb' }));
+  app.use(academy.express());
+  app.use('/api', requireMember, express.json({ limit: '12mb' }));
+  app.get(['/', '/index.html'], requireMember);
+  app.post('/api/brand-property', importBrandProperty);
 
   // 1. URL Import with Google Search Grounding + URL Context
   app.post('/api/gemini/parse-url', async (req: Request, res: Response) => {
@@ -775,7 +780,7 @@ ${content}`,
     try {
       const db = await getDb();
       const rawQ = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 80) : '';
-      const filter: Record<string, unknown> = {};
+      const filter: Record<string, unknown> = { userUuid: res.locals.userUuid };
 
       if (rawQ) {
         const regex = new RegExp(escapeRegex(rawQ), 'i');
@@ -852,6 +857,7 @@ ${content}`,
       const planKey = `plan_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
       const doc = {
         planKey,
+        userUuid: res.locals.userUuid,
         property: cleanProperty,
         strategy: cleanStrategy,
         plan: cleanPlan,
@@ -881,7 +887,10 @@ ${content}`,
       }
 
       const cleanPlan = sanitizeJsonTree(updatedPlan);
-      const filter = ObjectId.isValid(id) ? { _id: new ObjectId(id) } : { planKey: id };
+      const filter = {
+        userUuid: res.locals.userUuid,
+        ...(ObjectId.isValid(id) ? { _id: new ObjectId(id) } : { planKey: id }),
+      };
       const db = await getDb();
       const result = await db.collection('marketing_plans').findOneAndUpdate(
         filter,
@@ -916,7 +925,10 @@ ${content}`,
         return;
       }
 
-      const filter = ObjectId.isValid(id) ? { _id: new ObjectId(id) } : { planKey: id };
+      const filter = {
+        userUuid: res.locals.userUuid,
+        ...(ObjectId.isValid(id) ? { _id: new ObjectId(id) } : { planKey: id }),
+      };
       const db = await getDb();
       const delRes = await db.collection('marketing_plans').deleteOne(filter);
 
@@ -935,7 +947,7 @@ ${content}`,
   app.get('/api/agent-profile', async (_req: Request, res: Response) => {
     try {
       const db = await getDb();
-      const doc = await db.collection('agent_profiles').findOne({ profileKey: 'default' });
+      const doc = await db.collection('agent_profiles').findOne({ userUuid: res.locals.userUuid });
       if (!doc) {
         res.json({ profile: null });
         return;
@@ -978,16 +990,18 @@ ${content}`,
       };
 
       const now = new Date();
+      const { userUuid } = res.locals;
       const db = await getDb();
       await db.collection('agent_profiles').updateOne(
-        { profileKey: 'default' },
+        { userUuid },
         {
           $set: {
             ...cleanProfile,
             updatedAt: now,
           },
           $setOnInsert: {
-            profileKey: 'default',
+            userUuid,
+            profileKey: userUuid,
             createdAt: now,
           },
         },
@@ -998,6 +1012,10 @@ ${content}`,
     } catch (err) {
       handleDbError(res, err);
     }
+  });
+
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: '找不到指定的 API。' });
   });
 
   // 啟動時非阻塞初始化 MongoDB 索引
@@ -1013,8 +1031,9 @@ ${content}`,
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
+    app.use('/assets', express.static(path.join(distDir, 'assets')));
+    app.use('/src/assets', express.static(path.join(distDir, 'src/assets')));
+    app.get(['/', '/index.html'], (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

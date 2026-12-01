@@ -4,8 +4,6 @@ import {
   ArrowRight,
   Building2,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Code2,
   Database,
   ExternalLink,
@@ -13,17 +11,11 @@ import {
   ImagePlus,
   Link2,
   Loader2,
-  Plus,
   RotateCcw,
-  Settings2,
-  ShieldAlert,
   Sparkles,
-  Trash2,
   X,
 } from 'lucide-react';
 import {
-  BrandApiConfig,
-  BrandAuthType,
   COPY_TONES,
   DataSourceTab,
   MARKETING_GOALS,
@@ -35,8 +27,8 @@ import {
   BrandFetchResult,
   MOCK_BRAND_PROPERTIES,
   fetchPropertyFromBrandApi,
-  loadBrandApiConfig,
-  saveBrandApiConfig,
+  loadBrandMockMode,
+  saveBrandMockMode,
 } from '../services/brandApiAdapter';
 import { parsePropertyFromText, parsePropertyFromUrl } from '../services/geminiService';
 import { compressImageFile } from '../utils/storage';
@@ -92,12 +84,11 @@ export const PropertyInputPanel: React.FC<PropertyInputPanelProps> = ({
   const smartPasteRef = useRef<HTMLTextAreaElement>(null);
 
   // Tab 3: Brand API Connector state
-  const [brandConfig, setBrandConfig] = useState<BrandApiConfig>(() => loadBrandApiConfig());
+  const [brandMockMode, setBrandMockMode] = useState(loadBrandMockMode);
   const [propertyIdInput, setPropertyIdInput] = useState('TW-HSR-301');
   const [isFetchingBrand, setIsFetchingBrand] = useState(false);
   const [brandError, setBrandError] = useState<string | null>(null);
   const [brandResult, setBrandResult] = useState<BrandFetchResult | null>(null);
-  const [showApiSettings, setShowApiSettings] = useState(false);
   const [showRawJson, setShowRawJson] = useState(false);
   const [jsonViewTab, setJsonViewTab] = useState<'raw' | 'mapped'>('raw');
 
@@ -107,14 +98,6 @@ export const PropertyInputPanel: React.FC<PropertyInputPanelProps> = ({
 
   const updateField = <K extends keyof PropertyData>(field: K, value: PropertyData[K]) => {
     onChangeProperty((prev) => ({ ...prev, [field]: value }));
-  };
-
-  const handleUpdateBrandConfig = (patch: Partial<BrandApiConfig>) => {
-    setBrandConfig((prev) => {
-      const next = { ...prev, ...patch };
-      saveBrandApiConfig(next);
-      return next;
-    });
   };
 
   const handleParseUrl = async () => {
@@ -194,7 +177,8 @@ export const PropertyInputPanel: React.FC<PropertyInputPanelProps> = ({
     setBrandError(null);
     setIsFetchingBrand(true);
     try {
-      const result = await fetchPropertyFromBrandApi(targetId, brandConfig);
+      const result = await fetchPropertyFromBrandApi(targetId, brandMockMode);
+      setJsonViewTab(result.rawJson ? 'raw' : 'mapped');
       setBrandResult(result);
       onChangeProperty((prev) => ({
         ...result.mapped,
@@ -205,25 +189,6 @@ export const PropertyInputPanel: React.FC<PropertyInputPanelProps> = ({
     } finally {
       setIsFetchingBrand(false);
     }
-  };
-
-  const handleAddCustomHeader = () => {
-    handleUpdateBrandConfig({
-      customHeaders: [...brandConfig.customHeaders, { key: '', value: '' }],
-    });
-  };
-
-  const handleChangeCustomHeader = (index: number, field: 'key' | 'value', value: string) => {
-    const nextHeaders = brandConfig.customHeaders.map((item, idx) =>
-      idx === index ? { ...item, [field]: value } : item
-    );
-    handleUpdateBrandConfig({ customHeaders: nextHeaders });
-  };
-
-  const handleRemoveCustomHeader = (index: number) => {
-    handleUpdateBrandConfig({
-      customHeaders: brandConfig.customHeaders.filter((_, idx) => idx !== index),
-    });
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -541,164 +506,24 @@ export const PropertyInputPanel: React.FC<PropertyInputPanelProps> = ({
         {/* TAB 3: BRAND API CONNECTOR */}
         {activeTab === 'brand_api' && (
           <div className="space-y-3.5">
-            {/* Mode switch + API Settings Toggle */}
+            {/* Brand API mode */}
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#ECEFF3]">
               <label className="inline-flex items-center gap-2 cursor-pointer select-none">
                 <input
                   type="checkbox"
-                  checked={brandConfig.mockMode}
-                  onChange={(e) => handleUpdateBrandConfig({ mockMode: e.target.checked })}
+                  checked={brandMockMode}
+                  onChange={(event) => {
+                    setBrandMockMode(event.target.checked);
+                    saveBrandMockMode(event.target.checked);
+                  }}
                   className="w-4 h-4 rounded accent-[#0F2540] cursor-pointer"
                 />
                 <span className="text-xs font-medium text-slate-800">
                   模擬串接模式（Mock Mode）
                 </span>
               </label>
-              <button
-                type="button"
-                onClick={() => setShowApiSettings((v) => !v)}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0F2540] hover:text-[#9A7032] transition-colors cursor-pointer"
-              >
-                <Settings2 className="w-3.5 h-3.5" />
-                <span>API 設定</span>
-                {showApiSettings ? (
-                  <ChevronUp className="w-3.5 h-3.5" />
-                ) : (
-                  <ChevronDown className="w-3.5 h-3.5" />
-                )}
-              </button>
+              {!brandMockMode && <span className="text-[11px] text-slate-500">正式連線由系統管理員設定</span>}
             </div>
-
-            {/* Collapsible API Configuration Panel */}
-            {showApiSettings && (
-              <div className="p-3.5 bg-[#F8F9FB] border border-[#DCE2EA] rounded-lg space-y-3">
-                <div className="flex items-start gap-2 text-[11px] text-amber-800 bg-amber-50 border border-amber-200/80 rounded-md p-2.5">
-                  <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
-                  <span>
-                    安全提醒：驗證金鑰預設僅暫存於瀏覽器記憶體（重新整理即清除）。若在門市公用電腦操作，請勿勾選本機長期儲存。
-                  </span>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    API Endpoint URL（可用 {'{id}'} 代表物件編號位置）
-                  </label>
-                  <input
-                    type="url"
-                    value={brandConfig.endpointUrl}
-                    onChange={(e) => handleUpdateBrandConfig({ endpointUrl: e.target.value })}
-                    placeholder="https://api.your-brokerage.tw/v1/properties/{id}"
-                    className="w-full px-3 py-1.5 text-xs font-mono bg-white border border-[#D4DAE3] rounded-md focus:outline-none focus:border-[#0F2540]"
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      驗證方式
-                    </label>
-                    <select
-                      value={brandConfig.authType}
-                      onChange={(e) =>
-                        handleUpdateBrandConfig({ authType: e.target.value as BrandAuthType })
-                      }
-                      className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#D4DAE3] rounded-md focus:outline-none focus:border-[#0F2540]"
-                    >
-                      <option value="bearer">Bearer Token</option>
-                      <option value="api_key">API Key Header</option>
-                      <option value="none">無需驗證</option>
-                    </select>
-                  </div>
-
-                  {brandConfig.authType === 'api_key' && (
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">
-                        API Key Header 名稱
-                      </label>
-                      <input
-                        type="text"
-                        value={brandConfig.apiKeyHeaderName}
-                        onChange={(e) =>
-                          handleUpdateBrandConfig({ apiKeyHeaderName: e.target.value })
-                        }
-                        placeholder="X-API-Key"
-                        className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-[#D4DAE3] rounded-md focus:outline-none focus:border-[#0F2540]"
-                      />
-                    </div>
-                  )}
-                </div>
-
-                {brandConfig.authType !== 'none' && (
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      {brandConfig.authType === 'bearer' ? 'Bearer Token' : 'API Key 數值'}
-                    </label>
-                    <input
-                      type="password"
-                      value={brandConfig.authToken}
-                      onChange={(e) => handleUpdateBrandConfig({ authToken: e.target.value })}
-                      placeholder="輸入品牌系統授權憑證"
-                      className="w-full px-3 py-1.5 text-xs font-mono bg-white border border-[#D4DAE3] rounded-md focus:outline-none focus:border-[#0F2540]"
-                    />
-                  </div>
-                )}
-
-                {/* Custom Headers */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-medium text-slate-700">自訂 Header 欄位</span>
-                    <button
-                      type="button"
-                      onClick={handleAddCustomHeader}
-                      className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0F2540] hover:text-[#9A7032] cursor-pointer"
-                    >
-                      <Plus className="w-3 h-3" />
-                      <span>新增 Header</span>
-                    </button>
-                  </div>
-                  {brandConfig.customHeaders.map((pair, idx) => (
-                    <div key={idx} className="flex items-center gap-1.5">
-                      <input
-                        type="text"
-                        value={pair.key}
-                        onChange={(e) => handleChangeCustomHeader(idx, 'key', e.target.value)}
-                        placeholder="Header Key"
-                        className="w-2/5 px-2 py-1 text-xs font-mono bg-white border border-[#D4DAE3] rounded"
-                      />
-                      <input
-                        type="text"
-                        value={pair.value}
-                        onChange={(e) => handleChangeCustomHeader(idx, 'value', e.target.value)}
-                        placeholder="Value"
-                        className="flex-1 px-2 py-1 text-xs font-mono bg-white border border-[#D4DAE3] rounded"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveCustomHeader(idx)}
-                        aria-label="刪除自訂 Header"
-                        className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-
-                <label className="inline-flex items-center gap-2 pt-1 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={brandConfig.persistCredentials}
-                    onChange={(e) =>
-                      handleUpdateBrandConfig({ persistCredentials: e.target.checked })
-                    }
-                    className="w-3.5 h-3.5 rounded accent-[#0F2540] cursor-pointer"
-                  />
-                  <span className="text-[11px] text-slate-600">
-                    暫存驗證金鑰於本機瀏覽器（localStorage），僅限個人設備勾選
-                  </span>
-                </label>
-              </div>
-            )}
 
             {/* Property ID input & Fetch Button */}
             <div className="space-y-1.5">
@@ -736,7 +561,7 @@ export const PropertyInputPanel: React.FC<PropertyInputPanelProps> = ({
             </div>
 
             {/* Built-in Mock Presets */}
-            {brandConfig.mockMode && (
+            {brandMockMode && (
               <div className="space-y-1.5">
                 <p className="text-[11px] font-medium text-slate-500">
                   快速測試台灣範例物件（點擊直接拉取並轉換格式）：
@@ -783,14 +608,14 @@ export const PropertyInputPanel: React.FC<PropertyInputPanelProps> = ({
                     className="inline-flex items-center gap-1 text-xs font-medium text-[#0F2540] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Code2 className="w-3.5 h-3.5" />
-                    <span>{showRawJson ? '隱藏 JSON' : '檢視原始 JSON 回傳'}</span>
+                    <span>{showRawJson ? '隱藏 JSON' : '查看匯入欄位'}</span>
                   </button>
                 </div>
 
                 {showRawJson && (
                   <div className="pt-2 border-t border-emerald-200/80 space-y-2">
                     <div className="flex items-center gap-2">
-                      <button
+                      {brandResult.rawJson && <button
                         type="button"
                         onClick={() => setJsonViewTab('raw')}
                         className={`px-2.5 py-1 text-[11px] font-medium rounded cursor-pointer ${
@@ -800,7 +625,7 @@ export const PropertyInputPanel: React.FC<PropertyInputPanelProps> = ({
                         }`}
                       >
                         原始品牌系統 JSON
-                      </button>
+                      </button>}
                       <button
                         type="button"
                         onClick={() => setJsonViewTab('mapped')}

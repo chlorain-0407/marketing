@@ -1,4 +1,5 @@
-import { BrandApiConfig, PropertyData } from '../types';
+import type { PropertyData } from '../types';
+import { requestJson } from './apiRequest';
 
 /**
  * 外部房仲品牌系統（CRM / ERP / 物件流通網）原始回傳結構範例介面。
@@ -60,7 +61,7 @@ export interface BrandApiRawProperty {
 
 export interface BrandFetchResult {
   mapped: PropertyData;
-  rawJson: BrandApiRawProperty;
+  rawJson?: BrandApiRawProperty;
   mode: 'mock' | 'live';
   fetchedAt: string;
 }
@@ -173,54 +174,27 @@ export const MOCK_BRAND_PROPERTIES: MockPropertyPreset[] = [
 
 const CONFIG_STORAGE_KEY = 'cefang_brand_api_config_v1';
 
-/** 瀏覽器記憶體暫存（預設存放 Token／API Key，重新整理頁面即自動清除） */
-let inMemoryApiConfig: BrandApiConfig = {
-  endpointUrl: 'https://api.your-brokerage.tw/v1/properties/{id}',
-  authType: 'bearer',
-  authToken: '',
-  apiKeyHeaderName: 'X-API-Key',
-  customHeaders: [],
-  mockMode: true,
-  persistCredentials: false,
-};
-
-export function loadBrandApiConfig(): BrandApiConfig {
+export function loadBrandMockMode(): boolean {
   try {
     const saved = window.localStorage.getItem(CONFIG_STORAGE_KEY);
     if (saved) {
-      const parsed = JSON.parse(saved) as Partial<BrandApiConfig>;
-      inMemoryApiConfig = {
-        ...inMemoryApiConfig,
-        ...parsed,
-        customHeaders: Array.isArray(parsed.customHeaders) ? parsed.customHeaders : [],
-      };
+      const parsed = JSON.parse(saved);
+      const mockMode = parsed?.mockMode !== false;
+      // Remove credentials persisted by older versions while keeping the selected mode.
+      if (saved !== JSON.stringify({ mockMode })) saveBrandMockMode(mockMode);
+      return mockMode;
     }
   } catch {
-    // Ignore storage read issues and fall back to in-memory config
+    try { window.localStorage.removeItem(CONFIG_STORAGE_KEY); } catch { /* storage unavailable */ }
   }
-  return { ...inMemoryApiConfig, customHeaders: [...inMemoryApiConfig.customHeaders] };
+  return true;
 }
 
-export function saveBrandApiConfig(config: BrandApiConfig): void {
-  inMemoryApiConfig = {
-    ...config,
-    customHeaders: config.customHeaders.filter((h) => h.key.trim() !== ''),
-  };
-
+export function saveBrandMockMode(mockMode: boolean): void {
   try {
-    if (config.persistCredentials) {
-      window.localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(inMemoryApiConfig));
-    } else {
-      // 僅儲存非機密欄位至 localStorage，憑證與自訂標頭值保留於記憶體
-      const safeToPersist: BrandApiConfig = {
-        ...inMemoryApiConfig,
-        authToken: '',
-        customHeaders: [],
-      };
-      window.localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(safeToPersist));
-    }
+    window.localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify({ mockMode }));
   } catch {
-    // Ignore storage write errors
+    // The selected mode still works for the current page.
   }
 }
 
@@ -378,25 +352,12 @@ export function mapBrandPayloadToPropertyData(
   };
 }
 
-function validateHttpUrl(urlStr: string): URL {
-  let parsed: URL;
-  try {
-    parsed = new URL(urlStr);
-  } catch {
-    throw new Error('API Endpoint URL 格式不正確，請確認包含 https:// 或 http://。');
-  }
-  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-    throw new Error('基於安全規範，API Endpoint 僅支援 https:// 或 http:// 協定。');
-  }
-  return parsed;
-}
-
 /**
  * 依據設定從模擬資料庫或正式外部品牌 API 拉取物件資料，並轉為標準 PropertyData。
  */
 export async function fetchPropertyFromBrandApi(
   propertyId: string,
-  config: BrandApiConfig
+  mockMode: boolean
 ): Promise<BrandFetchResult> {
   const cleanId = propertyId.trim();
   if (!cleanId) {
@@ -404,7 +365,7 @@ export async function fetchPropertyFromBrandApi(
   }
 
   // 模擬串接模式（Mock Mode）
-  if (config.mockMode) {
+  if (mockMode) {
     await new Promise((resolve) => setTimeout(resolve, 420));
     const exact = MOCK_BRAND_PROPERTIES.find(
       (item) => item.id.toLowerCase() === cleanId.toLowerCase()
@@ -424,64 +385,8 @@ export async function fetchPropertyFromBrandApi(
     };
   }
 
-  // 正式串接模式（Live Mode）
-  const rawEndpoint = config.endpointUrl.trim();
-  if (!rawEndpoint) {
-    throw new Error('請先於「API 設定」填寫外部系統 API Endpoint URL，或開啟模擬串接模式。');
-  }
-
-  const resolvedUrlStr = rawEndpoint.includes('{id}')
-    ? rawEndpoint.replace(/\{id\}/g, encodeURIComponent(cleanId))
-    : `${rawEndpoint.replace(/\/$/, '')}/${encodeURIComponent(cleanId)}`;
-
-  const validatedUrl = validateHttpUrl(resolvedUrlStr);
-
-  const headers: Record<string, string> = {
-    Accept: 'application/json',
-  };
-
-  if (config.authType === 'bearer' && config.authToken.trim()) {
-    headers['Authorization'] = `Bearer ${config.authToken.trim()}`;
-  } else if (config.authType === 'api_key' && config.authToken.trim()) {
-    const headerName = config.apiKeyHeaderName.trim() || 'X-API-Key';
-    headers[headerName] = config.authToken.trim();
-  }
-
-  for (const h of config.customHeaders) {
-    const k = h.key.trim();
-    const v = h.value.trim();
-    if (k && v) {
-      headers[k] = v;
-    }
-  }
-
-  let response: Response;
-  try {
-    response = await fetch(validatedUrl.toString(), {
-      method: 'GET',
-      headers,
-    });
-  } catch {
-    throw new Error(
-      '無法連線至外部品牌 API。請檢查 Endpoint 網址、網路環境或目標伺服器是否已開放跨網域 CORS 存取。'
-    );
-  }
-
-  if (!response.ok) {
-    throw new Error(`品牌 API 回傳錯誤（HTTP ${response.status}），請確認驗證金鑰與物件編號是否正確。`);
-  }
-
-  const jsonBody = (await response.json()) as BrandApiRawProperty & { data?: BrandApiRawProperty };
-  // 兼容常見 { data: { ... } } 或直接回傳物件本體的 API 格式
-  const payload: BrandApiRawProperty =
-    jsonBody && typeof jsonBody === 'object' && jsonBody.data && typeof jsonBody.data === 'object'
-      ? jsonBody.data
-      : jsonBody;
-
-  return {
-    mapped: mapBrandPayloadToPropertyData(payload, cleanId),
-    rawJson: payload,
-    mode: 'live',
-    fetchedAt: new Date().toISOString(),
-  };
+  return requestJson<BrandFetchResult>('/api/brand-property', {
+    method: 'POST',
+    body: JSON.stringify({ propertyId: cleanId }),
+  });
 }

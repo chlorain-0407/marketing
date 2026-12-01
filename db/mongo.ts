@@ -94,7 +94,12 @@ async function ensureIndexes(db: Db): Promise<void> {
         plansCol.createIndex({ createdAt: -1 }),
         plansCol.createIndex({ planKey: 1 }, { unique: true }),
         plansCol.createIndex({ 'property.title': 1, 'property.location': 1 }),
+        plansCol.createIndex({ userUuid: 1, createdAt: -1 }),
         profilesCol.createIndex({ profileKey: 1 }, { unique: true }),
+        profilesCol.createIndex(
+          { userUuid: 1 },
+          { unique: true, partialFilterExpression: { userUuid: { $type: 'string' } } },
+        ),
         profilesCol.createIndex({ updatedAt: -1 }),
       ]);
     })().catch((err) => {

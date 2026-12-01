@@ -166,23 +166,6 @@ export interface HistoryRecord {
   plan: MarketingPlanResult;
 }
 
-export type BrandAuthType = 'none' | 'bearer' | 'api_key';
-
-export interface CustomHeaderPair {
-  key: string;
-  value: string;
-}
-
-export interface BrandApiConfig {
-  endpointUrl: string;
-  authType: BrandAuthType;
-  authToken: string;
-  apiKeyHeaderName: string;
-  customHeaders: CustomHeaderPair[];
-  mockMode: boolean;
-  persistCredentials: boolean;
-}
-
 export const EMPTY_PROPERTY: PropertyData = {
   title: '',
   location: '',
