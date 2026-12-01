@@ -1,8 +1,4 @@
-import { AgentProfile, HistoryRecord, MarketingPlanResult, MarketingStrategy, PropertyData } from '../types';
-
-const HISTORY_STORAGE_KEY = 'cefang_marketing_history_v1';
-const AGENT_PROFILE_KEY = 'cefang_agent_profile_v1';
-const MAX_HISTORY_ITEMS = 25;
+import { AgentProfile, MarketingPlanResult, MarketingStrategy, PropertyData } from '../types';
 
 export const DEFAULT_AGENT_PROFILE: AgentProfile = {
   agentName: '',
@@ -13,24 +9,6 @@ export const DEFAULT_AGENT_PROFILE: AgentProfile = {
   licenseNumber: '',
   autoAppendSignature: true,
 };
-
-export function loadAgentProfile(): AgentProfile {
-  try {
-    const raw = window.localStorage.getItem(AGENT_PROFILE_KEY);
-    if (!raw) return { ...DEFAULT_AGENT_PROFILE };
-    return { ...DEFAULT_AGENT_PROFILE, ...JSON.parse(raw) };
-  } catch {
-    return { ...DEFAULT_AGENT_PROFILE };
-  }
-}
-
-export function saveAgentProfile(profile: AgentProfile): void {
-  try {
-    window.localStorage.setItem(AGENT_PROFILE_KEY, JSON.stringify(profile));
-  } catch {
-    // Ignore quota errors
-  }
-}
 
 export function hasAgentSignatureContent(profile: AgentProfile): boolean {
   return Boolean(
@@ -84,48 +62,7 @@ export function buildAgentSignatureBlock(profile: AgentProfile, compact = false)
   return lines.join('\n');
 }
 
-export function loadHistoryRecords(): HistoryRecord[] {
-  try {
-    const raw = window.localStorage.getItem(HISTORY_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as HistoryRecord[]) : [];
-  } catch {
-    return [];
-  }
-}
 
-export function saveHistoryRecords(records: HistoryRecord[]): void {
-  const trimmed = records.slice(0, MAX_HISTORY_ITEMS);
-  try {
-    window.localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(trimmed));
-  } catch {
-    // 若超出容量上限，僅保留最新 10 筆
-    try {
-      window.localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(trimmed.slice(0, 10)));
-    } catch {
-      // Ignore persistent storage errors
-    }
-  }
-}
-
-export function createHistoryRecord(
-  property: PropertyData,
-  strategy: MarketingStrategy,
-  plan: MarketingPlanResult
-): HistoryRecord {
-  const { images, ...propertyWithoutImages } = property;
-  return {
-    id: `plan_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-    createdAt: new Date().toISOString(),
-    property: {
-      ...propertyWithoutImages,
-      imageCount: images.length,
-    },
-    strategy,
-    plan,
-  };
-}
 
 export function formatTaipeiDateTime(isoStr: string): string {
   try {
