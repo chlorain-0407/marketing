@@ -351,7 +351,7 @@ export const PropertyInputPanel: React.FC<PropertyInputPanelProps> = ({
               </button>
             </div>
             <p className="text-xs text-slate-500">
-              透過 Google Search 公開資訊輔助擷取物件重點；若目標平台有防爬蟲限制，可立即改用網頁文字貼上補齊。
+              支援可直接讀取的公開 HTTPS 房源頁面。遇到登入、動態載入或存取限制時，可改用貼上網頁文字。
             </p>
 
             {urlError && (

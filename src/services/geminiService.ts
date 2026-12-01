@@ -9,9 +9,7 @@ import {
 import { requestJson } from './apiRequest';
 
 /**
- * Gemini AI 前端服務封裝層。
- * 所有 @google/genai SDK 呼叫均由後端 Express API (/api/gemini/*) 執行，
- * 確保 GEMINI_API_KEY 嚴格保留於伺服器環境變數，同時提供前端強型別呼叫介面。
+ * 平台 AI 前端服務。既有 /api/gemini/* 路徑由後端轉接 AI 研究所 SDK。
  */
 
 async function postJson<TResponse>(endpoint: string, body: unknown): Promise<TResponse> {
@@ -22,7 +20,7 @@ async function postJson<TResponse>(endpoint: string, body: unknown): Promise<TRe
 }
 
 /**
- * 1. 網址匯入解析（使用 Gemini + Google Search Grounding 擷取公開房源資訊）
+ * 1. 網址匯入解析，將可讀取的公開房源文字整理為物件欄位。
  */
 export async function parsePropertyFromUrl(url: string): Promise<UrlParseResult> {
   const trimmed = url.trim();

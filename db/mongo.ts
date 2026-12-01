@@ -110,12 +110,12 @@ export function getMongoClient(): MongoClient {
   const uri = normalizeMongoUri(process.env.MONGODB_URI);
   if (!uri) {
     throw new DatabaseConfigError(
-      '尚未設定 MONGODB_URI 環境變數，請於 Settings > Secrets 新增連線設定。'
+      '尚未設定 MONGODB_URI。請在 App 工作台連結此環境的資料庫。'
     );
   }
   if (!uri.startsWith('mongodb://') && !uri.startsWith('mongodb+srv://')) {
     throw new DatabaseConfigError(
-      'MONGODB_URI 格式不正確，需以 mongodb:// 或 mongodb+srv:// 開頭（請檢查 Settings > Secrets 是否多貼了其他文字）。'
+      'MONGODB_URI 格式不正確，請確認 App 工作台的資料庫連結。'
     );
   }
 
