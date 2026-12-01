@@ -1,0 +1,6 @@
+{
+  "name": "策房智庫｜不動產物件智慧行銷顧問",
+  "description": "專為台灣房仲經紀人打造的物件智慧行銷顧問，支援網址解析、智慧貼上、照片多模態分析與品牌 API 串接，一鍵產出全通路行銷企劃與廣告合規檢核。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
