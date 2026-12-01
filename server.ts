@@ -4,31 +4,16 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import crypto from 'crypto';
 import { ObjectId } from 'mongodb';
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { Type } from '@google/genai';
+import { GEMINI_MODEL, formatGeminiError, geminiErrorStatus, getGeminiClient } from './ai/gemini.ts';
 import { academy, requireMember } from './auth/academy.ts';
 import { importBrandProperty } from './brand/liveProperty.ts';
-import { DatabaseConfigError, getDb, initDatabaseOnStartup } from './db/mongo.ts';
+import { DatabaseConfigError, getDb, initDatabaseOnStartup, logDatabaseError } from './db/mongo.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
-const MODEL_NAME = 'gemini-4-hydrogen';
-
-function getGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error('伺服器尚未設定 GEMINI_API_KEY，請確認環境變數設定。');
-  }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-}
 
 function isSafeExternalUrl(rawUrl: string): boolean {
   try {
@@ -56,46 +41,19 @@ function isSafeExternalUrl(rawUrl: string): boolean {
 }
 
 function extractJsonObject(text: string): Record<string, unknown> {
-  const cleaned = text.trim();
-  // Try direct parse first
+  const cleaned = text.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, '$1');
+  let parsed: unknown;
   try {
-    return JSON.parse(cleaned) as Record<string, unknown>;
+    parsed = JSON.parse(cleaned);
   } catch {
-    // Strip markdown code fences if present
-    const fenceMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i);
-    if (fenceMatch && fenceMatch[1]) {
-      return JSON.parse(fenceMatch[1].trim()) as Record<string, unknown>;
-    }
-    const firstBrace = cleaned.indexOf('{');
-    const lastBrace = cleaned.lastIndexOf('}');
-    if (firstBrace !== -1 && lastBrace > firstBrace) {
-      return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1)) as Record<string, unknown>;
-    }
-    throw new Error('AI 回傳格式解析失敗，請再試一次。');
+    const objectText = cleaned.match(/\{[\s\S]*\}/);
+    if (!objectText) throw new SyntaxError('Missing Gemini JSON object');
+    parsed = JSON.parse(objectText[0]);
   }
-}
-
-function formatGeminiError(err: unknown): { status: number; message: string } {
-  const rawMessage = err instanceof Error ? err.message : String(err);
-  if (rawMessage.includes('GEMINI_API_KEY')) {
-    return { status: 500, message: '伺服器尚未設定 Gemini API 金鑰。' };
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new SyntaxError('Gemini output is not a JSON object');
   }
-  if (rawMessage.includes('API_KEY_INVALID') || rawMessage.includes('PERMISSION_DENIED')) {
-    return {
-      status: 403,
-      message: 'Gemini API 金鑰無效或權限不足，請於 Settings > Secrets 確認金鑰設定。',
-    };
-  }
-  if (rawMessage.includes('RESOURCE_EXHAUSTED') || rawMessage.includes('429')) {
-    return {
-      status: 429,
-      message: 'AI 請求次數暫時達到配額上限，請稍候片刻再試。',
-    };
-  }
-  return {
-    status: 500,
-    message: 'AI 服務處理失敗，請稍後再試。',
-  };
+  return parsed as Record<string, unknown>;
 }
 
 const PROPERTY_EXTRACT_SCHEMA = {
@@ -375,21 +333,20 @@ async function startServer() {
       let response;
       try {
         response = await ai.models.generateContent({
-          model: MODEL_NAME,
+          model: GEMINI_MODEL,
           contents: prompt,
           config: {
             tools: [{ googleSearch: {} }, { urlContext: {} }],
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           },
         });
-      } catch {
-        // Fallback to googleSearch only if urlContext fails on a specific host
+      } catch (err) {
+        // Retry with Search only when the combined tool request is rejected.
+        if (geminiErrorStatus(err) !== 400) throw err;
         response = await ai.models.generateContent({
-          model: MODEL_NAME,
+          model: GEMINI_MODEL,
           contents: prompt,
           config: {
             tools: [{ googleSearch: {} }],
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           },
         });
       }
@@ -476,7 +433,7 @@ async function startServer() {
         sources,
       });
     } catch (err) {
-      const formatted = formatGeminiError(err);
+      const formatted = formatGeminiError('parse-url', err);
       res.status(formatted.status).json({ error: formatted.message });
     }
   });
@@ -496,7 +453,7 @@ async function startServer() {
 
       const ai = getGeminiClient();
       const response = await ai.models.generateContent({
-        model: MODEL_NAME,
+        model: GEMINI_MODEL,
         contents: `請將以下台灣房仲物件雜亂文字（可能是 LINE 配案文、開發表、或售屋網頁複製內容）拆解整理為結構化物件欄位。
 規則：
 - 嚴格依據原文拆解，原文沒提到的欄位請回傳空字串 ""，絕不可自行猜測或編造數字。
@@ -512,14 +469,16 @@ ${rawText}`,
             '你是專精台灣不動產仲介業務的資料整理專家，輸出使用繁體中文（台灣用語）。',
           responseMimeType: 'application/json',
           responseSchema: PROPERTY_EXTRACT_SCHEMA,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         },
       });
 
-      const extracted = extractJsonObject(response.text ?? '{}');
+      const extracted = extractJsonObject(response.text ?? '');
+      if (!Object.keys(PROPERTY_EXTRACT_SCHEMA.properties).some((key) => typeof extracted[key] === 'string')) {
+        throw new SyntaxError('Gemini extraction did not return property fields');
+      }
       res.json({ extracted });
     } catch (err) {
-      const formatted = formatGeminiError(err);
+      const formatted = formatGeminiError('parse-text', err);
       res.status(formatted.status).json({ error: formatted.message });
     }
   });
@@ -603,11 +562,12 @@ ${property.features || '未提供'}
 3. 抗性轉化話術：務必誠實面對物件真實弱點（例如高屋齡、無車位、低樓層、帶租約、屋況需整理、單價較高、缺主建物坪數等），給出不誇大、能讓買方點頭的實戰轉念話術。
 4. LINE 推播短訊（buyerBroadcast 與 peerCoBroke）兩則皆必須嚴格控制在 150 個中文字以內，方便業務直接轉發。
 5. FB 與 IG 文案內文請勿自己亂編經紀人電話或公司名稱（系統會自動附加使用者的合規名片署名）。
-6. 房仲廣告合規檢核（compliance.checklist）：必須逐項檢核「坪數標示依據（權狀／主建物／附屬建物／公設）」、「車位坪數與計價方式」、「禁止誇大或保證增值字眼（如必漲、翻倍、絕對保值）」、「經紀業名稱與證照字號揭露（根據上述經紀人設定狀態判定 status 為 pass 或 action_required）」以及若為帶租約／急售物件的誠實揭露提醒。`;
+6. 房仲廣告合規檢核（compliance.checklist）：必須逐項檢核「坪數標示依據（權狀／主建物／附屬建物／公設）」、「車位坪數與計價方式」、「禁止誇大或保證增值字眼（如必漲、翻倍、絕對保值）」、「經紀業名稱與證照字號揭露（根據上述經紀人設定狀態判定 status 為 pass 或 action_required）」以及若為帶租約／急售物件的誠實揭露提醒。
+7. 價格、車位成本、管理費、通勤時間及周邊設施僅可引用輸入資料或由已提供數字直接計算。缺少依據時標為待確認，勿補造金額、時間或市場行情。`;
 
       const ai = getGeminiClient();
       const response = await ai.models.generateContent({
-        model: MODEL_NAME,
+        model: GEMINI_MODEL,
         contents: {
           parts: [...imageParts, { text: promptText }],
         },
@@ -616,14 +576,16 @@ ${property.features || '未提供'}
             '你是擁有 15 年台灣不動產豪宅與住宅代銷及仲介行銷經驗的首席顧問，深諳台灣買方心理、社群演算法、短影音腳本節奏與《不動產經紀業管理條例》及《公平交易法》廣告合規規範。請產出具體、有溫度、零空話、業務拿到就能立刻執行的結構化行銷企劃。',
           responseMimeType: 'application/json',
           responseSchema: MARKETING_PLAN_SCHEMA,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
         },
       });
 
-      const plan = extractJsonObject(response.text ?? '{}');
+      const plan = extractJsonObject(response.text ?? '');
+      if (!MARKETING_PLAN_SCHEMA.required.every((key) => plan[key] && typeof plan[key] === 'object')) {
+        throw new SyntaxError('Gemini plan did not return all modules');
+      }
       res.json({ plan });
     } catch (err) {
-      const formatted = formatGeminiError(err);
+      const formatted = formatGeminiError('generate-plan', err);
       res.status(formatted.status).json({ error: formatted.message });
     }
   });
@@ -661,7 +623,7 @@ ${property.features || '未提供'}
 
       const ai = getGeminiClient();
       const response = await ai.models.generateContent({
-        model: MODEL_NAME,
+        model: GEMINI_MODEL,
         contents: `物件名稱：${propertyTitle}
 文案類型：${contextLabel}
 微調方向：${directive}${charConstraint}
@@ -674,9 +636,6 @@ ${property.features || '未提供'}
 
 原始文案：
 ${content}`,
-        config: {
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        },
       });
 
       const rewritten = (response.text ?? '').trim();
@@ -687,7 +646,7 @@ ${content}`,
 
       res.json({ rewritten });
     } catch (err) {
-      const formatted = formatGeminiError(err);
+      const formatted = formatGeminiError('rewrite-copy', err);
       res.status(formatted.status).json({ error: formatted.message });
     }
   });
@@ -735,7 +694,7 @@ ${content}`,
       res.status(409).json({ error: '資料識別碼重複，請重新操作。' });
       return;
     }
-    console.error('[MongoDB Error]', err instanceof Error ? err.name : 'UnknownError');
+    logDatabaseError('operation', err);
     res.status(500).json({ error: '資料庫讀寫失敗，請稍後再試。' });
   }
 
@@ -764,6 +723,7 @@ ${content}`,
       await db.command({ ping: 1 });
       res.json({ ok: true });
     } catch (err) {
+      logDatabaseError('health', err);
       const safeMsg =
         err instanceof DatabaseConfigError
           ? err.message

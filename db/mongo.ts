@@ -20,6 +20,54 @@ export class DatabaseConfigError extends Error {
   }
 }
 
+class DatabaseStartupError extends Error {
+  constructor(readonly phase: 'connect' | 'indexes', cause: unknown) {
+    super('MongoDB initialization failed', { cause });
+  }
+}
+
+const reportedNames = new Set([
+  'MongoServerSelectionError', 'MongoNetworkError', 'MongoNetworkTimeoutError',
+  'MongoServerError', 'MongoParseError', 'MongoInvalidArgumentError', 'MongoOperationTimeoutError',
+  'MongoWriteConcernError', 'MongoCompatibilityError', 'MongoNotConnectedError',
+]);
+const reportedCodes = new Set([
+  'ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH',
+  'EPIPE', 'ERR_SSL_WRONG_VERSION_NUMBER', 'ERR_TLS_CERT_ALTNAME_INVALID', 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR',
+  'CERT_HAS_EXPIRED', 'CERT_NOT_YET_VALID', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'SELF_SIGNED_CERT_IN_CHAIN', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+]);
+
+type DriverFailure = {
+  name?: unknown;
+  code?: unknown;
+  cause?: unknown;
+  reason?: { servers?: Map<unknown, { error?: unknown }> };
+};
+
+export function logDatabaseError(phase: 'startup' | 'health' | 'operation', error: unknown): void {
+  const failure = error instanceof DatabaseStartupError ? error.cause : error;
+  const top = failure as DriverFailure | null;
+  const names = new Set<string>();
+  const codes = new Set<string | number>();
+  function collect(value: unknown) {
+    for (let depth = 0; value && typeof value === 'object' && depth < 4; depth++) {
+      const candidate = value as DriverFailure;
+      if (typeof candidate.name === 'string' && reportedNames.has(candidate.name)) names.add(candidate.name);
+      if (typeof candidate.code === 'string' && reportedCodes.has(candidate.code)) codes.add(candidate.code);
+      if (typeof candidate.code === 'number' && Number.isSafeInteger(candidate.code)) codes.add(candidate.code);
+      value = candidate.cause;
+    }
+  }
+  collect(top);
+  if (top?.reason?.servers instanceof Map) {
+    for (const description of top.reason.servers.values()) collect(description.error);
+  }
+  const stage = error instanceof DatabaseStartupError ? error.phase
+    : error instanceof DatabaseConfigError || names.has('MongoParseError') ? 'configuration' : phase;
+  console.warn('[MongoDB]', JSON.stringify({ phase, stage, errors: [...names], codes: [...codes] }));
+}
+
 /**
  * 淨化環境變數中的 MONGODB_URI（自動去除不小心貼入的頭尾引號、反引號、換行或鍵名前綴）。
  */
@@ -104,7 +152,7 @@ async function ensureIndexes(db: Db): Promise<void> {
       ]);
     })().catch((err) => {
       globalThis.__mongoIndexesPromise = undefined;
-      throw err;
+      throw new DatabaseStartupError('indexes', err);
     });
   }
 
@@ -120,7 +168,8 @@ export async function getDb(): Promise<Db> {
     globalThis.__mongoConnectPromise = client.connect().catch((err) => {
       globalThis.__mongoConnectPromise = undefined;
       globalThis.__mongoClient = undefined;
-      throw err;
+      void client.close().catch(() => {});
+      throw new DatabaseStartupError('connect', err);
     });
   }
   await globalThis.__mongoConnectPromise;
@@ -143,8 +192,6 @@ export async function initDatabaseOnStartup(): Promise<void> {
     const db = await getDb();
     console.log('[MongoDB] Connected and indexes verified for database:', db.databaseName);
   } catch (err) {
-    const errName = err instanceof Error ? err.name : 'UnknownError';
-    const errCode = (err as { code?: string | number } | null)?.code ?? '';
-    console.warn(`[MongoDB] Startup check deferred (${errName}${errCode ? ` ${errCode}` : ''}); will retry on request.`);
+    logDatabaseError('startup', err);
   }
 }
