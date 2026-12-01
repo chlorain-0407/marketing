@@ -5,7 +5,7 @@ import { fileURLToPath } from 'url';
 import crypto from 'crypto';
 import { ObjectId } from 'mongodb';
 import { generateAiText, sendAiError } from './ai/academyAi.ts';
-import { isPublicListingUrl, readListingText } from './ai/listingPage.ts';
+import { importListingUrl, isPublicListingUrl } from './ai/listingPage.ts';
 import { academy, requireMember } from './auth/academy.ts';
 import { importBrandProperty } from './brand/liveProperty.ts';
 import { DatabaseConfigError, getDb, initDatabaseOnStartup, logDatabaseError } from './db/mongo.ts';
@@ -300,26 +300,8 @@ async function startServer() {
       return;
     }
 
-    const fields = { title: '案名／社區', location: '地區與地址', totalPrice: '總價', totalPing: '坪數', layout: '格局' };
-    const page = await readListingText(url);
-    if (!page) {
-      res.json({
-        status: 'blocked', notice: '無法讀取這個房源頁面，請改用「直接貼上網頁文字補充」。',
-        missingFields: Object.values(fields), extracted: { sourceUrl: url.href }, sources: [],
-      });
-      return;
-    }
-
     try {
-      const extracted = await extractProperty(req, page.text);
-      const missingFields = Object.entries(fields).filter(([key]) => !extracted[key]).map(([, label]) => label);
-      const status = missingFields.length === Object.keys(fields).length ? 'blocked' : missingFields.length ? 'partial' : 'complete';
-      res.json({
-        status,
-        notice: status === 'blocked' ? '頁面沒有可確認的物件資料，請改用「直接貼上網頁文字補充」。'
-          : status === 'partial' ? '已擷取部分資料，請核對並補齊缺少的欄位。' : '已整理物件資料，請核對原頁內容。',
-        missingFields, extracted: { ...extracted, sourceUrl: url.href }, sources: [{ title: page.title || page.url.hostname, uri: page.url.href }],
-      });
+      res.json(await importListingUrl(url, text => extractProperty(req, text)));
     } catch (error) {
       sendAiError(res, 'parse-url', error);
     }
