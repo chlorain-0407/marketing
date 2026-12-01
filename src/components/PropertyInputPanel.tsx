@@ -123,7 +123,8 @@ export const PropertyInputPanel: React.FC<PropertyInputPanelProps> = ({
           features: result.extracted.features || prev.features,
           notes: result.extracted.notes || prev.notes,
           sourceType: 'url',
-          sourceUrl: urlInput.trim(),
+          sourceUrl: result.extracted.sourceUrl || urlInput.trim(),
+          propertyCode: result.extracted.propertyCode,
         }));
       }
     } catch (err) {
